@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>IMU Viewer</title>
+<link rel="manifest" href="manifest.json"><meta name="theme-color" content="#0f1419">
+<style>
+:root{--bg:#0f1419;--panel:#171e26;--fg:#e6edf3;--dim:#8b98a5;--acc:#4fc3f7;--gyr:#81c784;--fus:#ffb74d;--bad:#ef5350}
+*{box-sizing:border-box}body{margin:0;padding:env(safe-area-inset-top) 12px 24px;background:var(--bg);color:var(--fg);font:15px system-ui,sans-serif}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 0}
+button{background:#25303b;color:var(--fg);border:0;border-radius:6px;padding:11px 16px;font:inherit;font-weight:600}
+button.on{background:#1b5e3a}button:active{filter:brightness(1.3)}label{color:var(--dim);font-size:13px}
+#st{color:var(--dim);font-size:13px;margin:0 0 10px;min-height:1.3em}
+.views{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.v{background:var(--panel);border-radius:8px;padding:10px;text-align:center}.v b{display:block;margin-bottom:4px}
+canvas{width:100%;max-width:200px;aspect-ratio:1}.n{font:600 14px ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums}
+.rc{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin:12px 0}
+.ch{background:var(--panel);border-radius:6px;padding:6px 8px;font-size:12px;color:var(--dim)}
+.ch i{display:block;height:8px;margin-top:4px;background:#232d38;border-radius:4px;overflow:hidden}.ch i s{display:block;height:100%;width:0;background:var(--bad)}
+.ch span{float:right;color:var(--fg)}
+.graphs{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:10px;margin:12px 0}
+canvas.g{max-width:none;aspect-ratio:7/3;background:var(--panel);border-radius:8px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+.s{background:var(--panel);border-radius:8px;padding:10px}.s small{color:var(--dim);display:block}.s div{font:700 28px ui-monospace,Consolas,monospace}
+</style></head><body>
+<div class="bar">
+ <button id="bc">Connect</button><button id="bl">Log to CSV</button><button id="bf">Freeze graphs</button>
+ <label><input type="checkbox" id="ir"> invert roll</label><label><input type="checkbox" id="ip"> invert pitch</label>
+</div>
+<p id="st">Not connected. Needs Chrome on Android and a BLE UART module.</p>
+<div class="views">
+ <div class="v"><b style="color:var(--acc)">Accelerometer</b><canvas id="c0" width="200" height="200"></canvas><div class="n" id="n0"></div></div>
+ <div class="v"><b style="color:var(--gyr)">Gyro</b><canvas id="c1" width="200" height="200"></canvas><div class="n" id="n1"></div></div>
+ <div class="v"><b style="color:var(--fus)">Fused</b><canvas id="c2" width="200" height="200"></canvas><div class="n" id="n2"></div></div>
+</div>
+<div class="rc" id="rc"></div>
+<div class="graphs"><canvas class="g" id="g0" width="420" height="180"></canvas><canvas class="g" id="g1" width="420" height="180"></canvas><canvas class="g" id="g2" width="420" height="180"></canvas></div>
+<div class="stats">
+ <div class="s"><small>Message rate (lines/s at phone)</small><div id="rate">--</div></div>
+ <div class="s"><small>MCU sent (lines/s)</small><div id="tx">--</div></div>
+ <div class="s"><small>IMU loop (Hz)</small><div id="imu">--</div></div>
+ <div class="s"><small>Sensor INT (Hz)</small><div id="int">--</div></div>
+ <div class="s"><small>RC link</small><div id="fs" style="font-size:20px">NO RC DATA</div></div>
+</div>
+<script>
+/*CORE*/
+const expand=d=>{if(!d||typeof d!=='object'||!d.a)return d;
+ const o={accel:{roll:d.a[0],pitch:d.a[1]},gyro:{roll:d.g[0],pitch:d.g[1]}};
+ if(d.f)o.fused={roll:d.f[0],pitch:d.f[1],yaw:d.f[2]};
+ if(d.h)o.hz={imu:d.h[0],int:d.h[1],tx:d.h[2]};
+ if(Array.isArray(d.rc))o.rc={ch:d.rc,fs:d.fs};return o;};
+function mkAsm(cb){const dec=new TextDecoder();let b='';return u8=>{b+=dec.decode(u8,{stream:true});let i;
+ while((i=b.indexOf('\n'))>=0){const l=b.slice(0,i).trim();b=b.slice(i+1);if(!l)continue;
+  try{const d=expand(JSON.parse(l));if(d&&d.accel&&d.gyro)cb(d);}catch(e){}}
+ if(b.length>8192)b='';};}
+/*END*/
+const $=id=>document.getElementById(id);
+const UUIDS=[0xffe0,0xfff0,0xffe5,0xae30,'6e400001-b5a3-f393-e0a9-e50e24dcca9e','49535343-fe7d-4ae5-8fa9-9fafd205e455'];
+let S={a:[0,0],g:[0,0],f:[0,0],rc:null,fs:0,rcT:0,imu:null,int:null,tx:null},times=[],dev=null,log=null,t0=0,prev=0;
+const WIN=10000,KEEP=30000,G={ra:[],rg:[],rf:[],pa:[],pg:[],pf:[],pc:[],tx:[]};let fz=0,lastR=0,gt=0;
+function push(k,t,v){const a=G[k];a.push([t,v]);while(a[0][0]<t-KEEP)a.shift();}
+function plot(c,title,ser,fixed){const x=c.getContext('2d'),w=c.width,h=c.height,now=fz||Date.now(),L=38,B=18,T=22,t1=now-WIN;
+ x.clearRect(0,0,w,h);let lo=Infinity,hi=-Infinity;
+ ser.forEach(s=>G[s[0]].forEach(q=>{if(q[0]>=t1){lo=Math.min(lo,q[1]);hi=Math.max(hi,q[1]);}}));
+ if(!isFinite(lo)){lo=-1;hi=1;}if(fixed){lo=Math.min(lo,fixed[0]);hi=Math.max(hi,fixed[1]);}
+ if(hi-lo<2){const m=(hi+lo)/2;lo=m-1;hi=m+1;}
+ const X=t=>L+(t-t1)/WIN*(w-L-6),Y=v=>h-B-(v-lo)/(hi-lo)*(h-B-T);
+ x.font='12px system-ui,sans-serif';x.lineWidth=1;
+ for(let i=0;i<=4;i++){const v=lo+(hi-lo)*i/4,y=Y(v);x.strokeStyle='#232d38';x.beginPath();x.moveTo(L,y);x.lineTo(w-6,y);x.stroke();
+  x.fillStyle='#8b98a5';x.textAlign='left';x.fillText(v.toFixed(hi-lo<10?1:0),2,y+4);}
+ x.fillText('-10 s',L,h-4);x.textAlign='right';x.fillText(fz?'frozen':'now',w-6,h-4);x.textAlign='left';
+ let lx=L;x.fillStyle='#e6edf3';x.fillText(title,lx,14);lx+=x.measureText(title).width+14;
+ ser.forEach(s=>{x.fillStyle=s[2];x.fillText(s[1],lx,14);lx+=x.measureText(s[1]).width+12;
+  x.strokeStyle=s[2];x.lineWidth=1.5;x.beginPath();let st=0;
+  G[s[0]].forEach(q=>{if(q[0]<t1-200)return;const px=X(q[0]),py=Y(q[1]);st?x.lineTo(px,py):x.moveTo(px,py);st=1;});x.stroke();});}
+const CA='#4fc3f7',CG='#81c784',CF='#ffb74d';
+function plots(){plot($('g0'),'Roll °',[['ra','accel',CA],['rg','gyro',CG],['rf','fused',CF]]);
+ plot($('g1'),'Pitch °',[['pa','accel',CA],['pg','gyro',CG],['pf','fused',CF]]);
+ plot($('g2'),'Lines/s',[['pc','at phone','#e6edf3'],['tx','MCU sent',CF]],[0,60]);}
+const HEAD='time_s,gap_ms,accel_roll,accel_pitch,gyro_roll,gyro_pitch,fused_roll,fused_pitch,yaw,ch1,ch2,ch3,ch4,ch5,ch6,ch7,ch8,failsafe,imu_hz,int_hz,mcu_sent_hz';
+function onLine(d){const t=Date.now();times.push(t);
+ push('ra',t,d.accel.roll);push('pa',t,d.accel.pitch);push('rg',t,d.gyro.roll);push('pg',t,d.gyro.pitch);
+ if(d.fused){push('rf',t,d.fused.roll);push('pf',t,d.fused.pitch);}
+ S.a=[d.accel.roll,d.accel.pitch];S.g=[d.gyro.roll,d.gyro.pitch];
+ if(d.fused){S.f=[d.fused.roll,d.fused.pitch];if(d.fused.yaw!=null)S.yaw=d.fused.yaw;}
+ const h=d.hz;if(h){S.imu=h.imu??S.imu;S.int=h.int??S.int;S.tx=h.tx??S.tx;}
+ const r=d.rc;if(r&&r.ch){S.rc=r.ch;S.rcT=t;S.fs=r.fs?1:0;}
+ if(log){const f=d.fused||{},c=r&&r.ch||[];
+  log.push([((t-t0)/1000).toFixed(3),prev?t-prev:'',d.accel.roll,d.accel.pitch,d.gyro.roll,d.gyro.pitch,f.roll??'',f.pitch??'',f.yaw??'',
+   ...[0,1,2,3,4,5,6,7].map(i=>c[i]??''),r?(r.fs?1:0):'',h?h.imu??'':'',h?h.int??'':'',h?h.tx??'':''].join(','));}
+ prev=t;}
+const feed=mkAsm(onLine);
+async function connect(){
+ if(dev&&dev.gatt.connected){dev.gatt.disconnect();return;}
+ if(!navigator.bluetooth){$('st').textContent='Web Bluetooth not available: use Chrome on Android over https.';return;}
+ try{
+  dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:UUIDS});
+  $('st').textContent='Connecting to '+(dev.name||'device')+' ...';
+  dev.addEventListener('gattserverdisconnected',()=>{$('st').textContent='Disconnected';$('bc').textContent='Connect';$('bc').classList.remove('on');});
+  const srv=await dev.gatt.connect();let n=0;
+  for(const s of await srv.getPrimaryServices())for(const c of await s.getCharacteristics())
+   if(c.properties.notify||c.properties.indicate){await c.startNotifications();
+    c.addEventListener('characteristicvaluechanged',e=>feed(new Uint8Array(e.target.value.buffer)));n++;}
+  if(!n)throw new Error('no notifying characteristic found (is it a BLE UART module?)');
+  $('st').textContent='Receiving from '+(dev.name||'device');$('bc').textContent='Disconnect';$('bc').classList.add('on');
+ }catch(e){$('st').textContent='Connect failed: '+e.message;}}
+function toggleLog(){
+ if(!log){log=[HEAD];t0=Date.now();prev=0;$('bl').classList.add('on');return;}
+ const rows=log.length-1,url=URL.createObjectURL(new Blob([log.join('\n')],{type:'text/csv'}));
+ const a=document.createElement('a'),z=new Date(),p=n=>String(n).padStart(2,'0');
+ a.href=url;a.download=`imu_log_${z.getFullYear()}${p(z.getMonth()+1)}${p(z.getDate())}_${p(z.getHours())}${p(z.getMinutes())}${p(z.getSeconds())}.csv`;
+ a.click();log=null;$('bl').classList.remove('on');$('bl').textContent='Log to CSV';$('st').textContent='Saved '+rows+' lines to Downloads';}
+function att(c,r,p,col,ir,ip){const x=c.getContext('2d'),w=c.width,cx=w/2,R=cx-6;
+ r*=ir.checked?-1:1;p*=ip.checked?-1:1;x.clearRect(0,0,w,w);x.save();x.beginPath();x.arc(cx,cx,R,0,7);x.clip();
+ x.translate(cx,cx);x.rotate(-r*Math.PI/180);const oy=Math.max(-R,Math.min(R,p*3));
+ x.fillStyle='#2b5d8a';x.fillRect(-2*R,-2*R+oy,4*R,2*R);x.fillStyle='#6b4a2b';x.fillRect(-2*R,oy,4*R,2*R);
+ x.strokeStyle='#fff';x.lineWidth=2;x.beginPath();x.moveTo(-R,oy);x.lineTo(R,oy);x.stroke();x.restore();
+ x.strokeStyle=col;x.lineWidth=3;x.beginPath();x.moveTo(cx-45,cx);x.lineTo(cx-12,cx);x.lineTo(cx,cx+9);x.lineTo(cx+12,cx);x.lineTo(cx+45,cx);x.stroke();
+ x.beginPath();x.arc(cx,cx,R,0,7);x.stroke();}
+const NAMES=['ROLL','PITCH','THR','YAW','CH5','CH6','CH7','CH8'];
+$('rc').innerHTML=NAMES.map((n,i)=>`<div class="ch">${n}<span id="v${i}">1500</span><i><s id="b${i}"></s></i></div>`).join('');
+function render(){const now=Date.now(),col=['#4fc3f7','#81c784','#ffb74d'],ir=$('ir'),ip=$('ip');
+ [S.a,S.g,S.f].forEach((v,i)=>{att($('c'+i),v[0],v[1],col[i],ir,ip);
+  $('n'+i).textContent=`r ${v[0].toFixed(1)}°  p ${v[1].toFixed(1)}°`+(i&&S.yaw!=null?`  y ${S.yaw.toFixed(0)}°`:'');});
+ if(S.rc)S.rc.slice(0,8).forEach((v,i)=>{$('v'+i).textContent=v;$('b'+i).style.width=Math.max(0,Math.min(100,(v-1000)/10))+'%';});
+ while(times.length&&times[0]<now-1000)times.shift();
+ $('rate').textContent=times.length;
+ $('tx').textContent=S.tx??'--';$('imu').textContent=S.imu??'--';$('int').textContent=S.int??'--';
+ const f=$('fs');if(!S.rc){f.textContent='NO RC DATA';f.style.color='var(--dim)';}
+ else if(now-S.rcT>1500){f.textContent='RC STALE';f.style.color='var(--bad)';}
+ else if(S.fs){f.textContent='FAILSAFE';f.style.color='var(--bad)';}
+ else{f.textContent='RC OK';f.style.color='#66bb6a';}
+ if(dev&&dev.gatt.connected&&now-lastR>=1000){lastR=now;push('pc',now,times.length);if(S.tx!=null)push('tx',now,S.tx);}
+ if(gt++%2===0)plots();
+ if(log)$('bl').textContent='Stop log ('+(log.length-1)+')';}
+$('bf').onclick=()=>{fz=fz?0:Date.now();$('bf').classList.toggle('on',!!fz);$('bf').textContent=fz?'Resume graphs':'Freeze graphs';plots();};
+$('bc').onclick=connect;$('bl').onclick=toggleLog;setInterval(render,50);
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script></body></html>
