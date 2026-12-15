@@ -1,0 +1,4 @@
+../Core/Src/receiver.c:29:6:ppm_init	8	static
+../Core/Src/receiver.c:37:6:HAL_TIM_IC_CaptureCallback	32	static
+../Core/Src/receiver.c:73:6:channel	24	static
+../Core/Src/receiver.c:99:6:setpoint	4	static

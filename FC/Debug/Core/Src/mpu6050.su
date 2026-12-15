@@ -1,0 +1,6 @@
+../Core/Src/mpu6050.c:42:19:i2c_init	8	static
+../Core/Src/mpu6050.c:50:6:mpu6050_init	24	static
+../Core/Src/mpu6050.c:68:6:mpu6050_dma	16	static
+../Core/Src/mpu6050.c:79:6:HAL_I2C_MemRxCpltCallback	16	static
+../Core/Src/mpu6050.c:87:6:HAL_I2C_ErrorCallback	16	static
+../Core/Src/mpu6050.c:94:6:process_data	8	static
