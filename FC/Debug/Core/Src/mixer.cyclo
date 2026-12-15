@@ -1,0 +1,4 @@
+../Core/Src/mixer.c:19:6:pwm_init	1
+../Core/Src/mixer.c:27:17:limit_motor	3
+../Core/Src/mixer.c:33:6:arm_status	6
+../Core/Src/mixer.c:47:6:motor_update	3
