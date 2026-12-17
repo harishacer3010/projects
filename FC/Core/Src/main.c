@@ -38,6 +38,7 @@
 #include "usb_device.h"
 #include "usbd_cdc.h"
 #include "usbd_cdc_if.h"
+#include "tuning.h"
 //#include "ppm.h"
 uint32_t c1,t;
 extern USBD_HandleTypeDef hUsbDeviceFS;
@@ -300,7 +301,7 @@ int main(void)
   gyro_calibration();
   accel_calibration();
   pid_init();
-
+  tuning_init();
 
 
   /* USER CODE END 2 */
@@ -320,6 +321,7 @@ int main(void)
 	 		  	arm_status();
 	 		  	pid();
 	 		  	motor_update();
+	 		  	tuning_poll();
 	 		    print_json();
 
 	 		  }
