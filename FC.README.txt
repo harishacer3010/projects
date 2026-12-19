@@ -12,3 +12,11 @@ PWM VALUE OF THE MOTOR IS CHANGED
   if (HAL_TIM_Base_Init(&htim2) != HAL_OK)ES 
 
 YAW MAX ANGLE IS CHANGED 
+
+18/12/26-
+
+changed the mpu6050 DLPF TO 2 for filtering noise signal 
+dt has been changed to universal common for imu processing and pid 
+changed the complementary filter code 
+motor frequency Earlier  from 50Hzto 400Hz
+
